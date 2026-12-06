@@ -126,6 +126,11 @@ impl Chunk {
 #[derive(Clone, Debug)]
 pub struct CityPack {
     pub path: PathBuf,
+    /// The pack bytes when the pack was parsed from memory (browser). Chunk
+    /// reads must come from here: there is no filesystem on wasm, and an empty
+    /// `path` used to fail every `File::open` with "operation not supported on
+    /// this platform". `Arc` keeps `CityPack::clone` cheap.
+    pub data: Option<std::sync::Arc<[u8]>>,
     pub nodes: Vec<PackNode>,
     pub building_count: u32,
     pub street_count: u32,
@@ -194,9 +199,13 @@ impl CityPack {
         Self::parse(File::open(&path)?, path)
     }
 
-    /// The web build embeds the pack; this is the same parser over memory.
+    /// The web build fetches the pack; this is the same parser over memory.
+    /// The bytes are retained so `read_chunk` can serve neighborhoods without
+    /// a filesystem.
     pub fn from_bytes(data: Vec<u8>) -> std::io::Result<Self> {
-        Self::parse(std::io::Cursor::new(data), std::path::PathBuf::new())
+        let mut pack = Self::parse(std::io::Cursor::new(&data), std::path::PathBuf::new())?;
+        pack.data = Some(std::sync::Arc::from(data));
+        Ok(pack)
     }
 
     /// Repository-relative pack through the asset layer (fs on native, embedded
@@ -290,6 +299,7 @@ impl CityPack {
         }
         Ok(Self {
             path,
+            data: None,
             nodes,
             building_count,
             street_count,
@@ -316,10 +326,22 @@ impl CityPack {
                 "not a neighborhood",
             ));
         }
-        let mut file = File::open(&self.path)?;
-        file.seek(SeekFrom::Start(node.chunk_offset as u64))?;
-        let mut bytes = vec![0u8; node.chunk_bytes as usize];
-        file.read_exact(&mut bytes)?;
+        let bytes = if let Some(data) = &self.data {
+            // Browser pack: the bytes are already in memory. Reading through
+            // `self.path` here is what failed with "operation not supported on
+            // this platform" and left the web city without buildings or roads.
+            let start = node.chunk_offset as usize;
+            let end = start
+                .checked_add(node.chunk_bytes as usize)
+                .ok_or_else(bad_pack)?;
+            data.get(start..end).ok_or_else(bad_pack)?.to_vec()
+        } else {
+            let mut file = File::open(&self.path)?;
+            file.seek(SeekFrom::Start(node.chunk_offset as u64))?;
+            let mut bytes = vec![0u8; node.chunk_bytes as usize];
+            file.read_exact(&mut bytes)?;
+            bytes
+        };
         parse_chunk(&bytes)
     }
 }
@@ -1120,6 +1142,30 @@ mod tests {
                 let z = original[1].as_f64().unwrap() as f32;
                 assert!((quantized[0] - x).abs() < 0.26);
                 assert!((quantized[1] - z).abs() < 0.26);
+            }
+        }
+    }
+
+    #[test]
+    fn in_memory_pack_streams_the_same_chunks() {
+        // The browser parses the fetched pack with `from_bytes`; chunk reads
+        // must come from those bytes, not from a (nonexistent) file path.
+        let bytes = std::fs::read(fixture_path()).expect("fixture bytes");
+        let memory = CityPack::from_bytes(bytes).expect("memory pack");
+        assert!(
+            memory.data.is_some(),
+            "from_bytes must retain the pack bytes"
+        );
+        assert!(memory.path.as_os_str().is_empty());
+        let disk = CityPack::open(fixture_path()).expect("disk pack");
+        for index in memory.neighborhoods() {
+            let a = memory.read_chunk(index).expect("memory chunk");
+            let b = disk.read_chunk(index).expect("disk chunk");
+            assert_eq!(a.buildings.len(), b.buildings.len());
+            assert_eq!(a.streets.len(), b.streets.len());
+            for (x, y) in a.buildings.iter().zip(&b.buildings) {
+                assert_eq!(x.id, y.id);
+                assert_eq!(x.height_m, y.height_m);
             }
         }
     }

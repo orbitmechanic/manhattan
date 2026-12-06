@@ -3014,3 +3014,67 @@ served b5f059e6e5d5f32845108bcadf5536f252d4f94304b4f68f501dedd19aa808b9
 ```
 
 Native gate untouched: Vulkan backend print, BC7 proof, 183 tests, clippy clean.
+
+## Iteration 118 — the caller, named (seattle-webclock1)
+
+**The remaining step from 117 is closed.** The symbolized wasm (`wasm-sym`, names preserved) booted headless with
+the full-backtrace hook and `Error.stackTraceLimit = 100`; the stack names the application frame:
+
+```
+panicked at .../library/std/src/sys/time/unsupported.rs:13:9
+  "time not implemented on this platform"
+  ← <std::time::Instant>::now
+  ← destructibles_bevy::rewind::advance_restoration
+  ← FunctionSystem::run_unsafe … SingleThreadedExecutor::run
+```
+
+The caller is the **pinned destructibles dependency**, not the viewer. Its `rewind::advance_restoration` system
+called `std::time::Instant::now()`. Fixed at the source of truth: `destructibles` `web-export` gained
+`crates/bevy/src/clock.rs` (`web_time::Instant` on wasm, `std::time::Instant` native) and all 23 Instant sites
+in `destructibles-bevy` route through it. Native and wasm `cargo check` clean; tagged **`manhattan-webclock1`**
+and pinned in `viewer/Cargo.toml`.
+
+**Three more web defects surfaced once the panic was gone, all fixed:**
+
+| symptom | cause | fix |
+|---|---|---|
+| **84** × `S2 road N: operation not supported on this platform` | `CityPack::read_chunk` always opened `self.path`; the browser pack is parsed with `from_bytes` and the bytes were discarded | retain the pack bytes in `CityPack.data` (`Arc<[u8]>`) and serve chunks from memory; test `in_memory_pack_streams_the_same_chunks` proves memory == disk chunks |
+| renderer validation `Rgba16Unorm … TEXTURE_FORMAT_16BIT_NORM`, then "Quitting the application" | the two Pike Place landmark PNGs were 16-bit | re-encoded `public_market_clock.png` / `public_market_sign.png` as 8-bit (RGB / RGBA); zero 16-bit images remain |
+| the gate passed the known-bad build | `strings | grep -q` under `set -o pipefail` (grep exits → strings SIGPIPE → pipeline "fails"); the std regex missed `std[hash]::` and `<std::time::Instant>`; the KTX2 scan matched Bevy's embedded SMAA LUTs | gate rewritten: source scan (hard), KTX2 asset paths (hard), known-bad pin (hard), binary residue (warn, strict opt-in). Verified: the shipped `b5f059e6` dist now fails |
+
+**Web boot, symbolized bundle, headless Chromium + SwiftShader:** `captures/seattle_web_city.png` — HUD
+`buildings 153  trees 3046  roads 31  evals 2/2/626`, overcast, populated minimap. No panic, **zero** `S2 road`
+errors (was 84), no validation quit. FPS 4 is the software adapter, not a performance claim.
+
+**Honest residue.** The module still *defines* `std::…::time::Instant::now` (17 name-section entries).
+`wasm-opt --print-call-graph` shows every caller is a channel internal (`crossbeam-channel` / `std::sync::mpmc`
+`wait_until` / `recv`, used by Bevy's asset, render-extract and rodio channels), never application code. A click
++ `W` probe (AudioContext resume) produced no panic. The gate therefore warns by default and
+`WEB_GATE_STRICT_STD_TIME=1` fails; reachability is evidenced by the boot + input probe, not by a string scan.
+
+**Native gate (new dependency tag):** `RENDER BACKEND: Vulkan adapter="AMD Radeon Vega 8 Graphics (RADV RAVEN)"`,
+`S3 BOOT: first streamed chunk in 2125 ms (0 shells, 113 proxies)`, `PHOTO FORMAT … Bc7RgbaUnormSrgb 1024x1024
+mips=11`, **184 tests**, clippy clean, `--seattle` boot frame at `captures/seattle_boot.png` (buildings 44,
+roads 72, trees 3767). The `--seattle` boot capture needs `RUST_LOG=info` to show the gate lines; the default
+filter is `warn`.
+
+**The committed build script was stale, and is fixed.** `scripts/build_web.sh` did not pass
+`--features webgl2` (a fresh bundle would have had no browser backend), read `manhattan_viewer.wasm` while cargo
+writes `manhattan-viewer.wasm` (the first release run failed at wasm-bindgen), and copied only
+shaders/textures/sounds — a fresh `web/dist` would have missed the page, the fetched CityPack, terrain, horizon,
+styles, landmarks and `s2_report.json`. It now copies the page and the full preload set, and ends with the gate.
+
+**Web release:** `seattle_bg.wasm` **51 MB** (52,464,639 bytes), sha256
+`bde6ef1c962010e6cd27ac78e1b685a585406a21a7cdf29e55697b9aad2c43fc`; gate ok (residue warning only). The release
+bundle was booted in the same headless Chromium and renders: `captures/seattle_web_release.png` — buildings 44,
+roads 20 at the 120 s capture (still streaming), no panic, zero chunk errors. Published to the `seattle` repo as
+commit `3b1a658`; Pages is `built` and the live page, CityPack and `s2_report.json` all return 200.
+
+**Hash-verified live:**
+
+```
+built  bde6ef1c962010e6cd27ac78e1b685a585406a21a7cdf29e55697b9aad2c43fc
+served bde6ef1c962010e6cd27ac78e1b685a585406a21a7cdf29e55697b9aad2c43fc
+```
+
+The live index also carries the `Error.stackTraceLimit` line (the next panic names its caller without a rebuild).

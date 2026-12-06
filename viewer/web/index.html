@@ -56,6 +56,12 @@
   </script>
 
   <script type="module">
+    // Chrome keeps only the top 10 frames of an Error stack. The wasm panic
+    // hook reports through console_error_panic_hook (which builds a JS Error),
+    // so a 10-frame limit hides the application frame behind the five hook
+    // frames. Raise it before the wasm module is instantiated.
+    Error.stackTraceLimit = 100;
+
     import init from './seattle.js';
 
     const canvas = document.getElementById('seattle-canvas');

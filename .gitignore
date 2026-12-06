@@ -2,6 +2,8 @@
 /backup/
 /viewer/target/
 /viewer/web/dist/
+# symbolized diagnostic bundle (scripts/sym_capture.sh); never shipped
+/viewer/web/sym/
 /target/
 *.blend1
 /viewer/manhattan-viewer

@@ -2861,7 +2861,7 @@ dependencies = [
 [[package]]
 name = "destructibles-bevy"
 version = "0.1.0"
-source = "git+https://github.com/orbitmechanic/destructibles?tag=manhattan-journal1#5d10ad404f6446795b3965aa616090cd9f2a2a0c"
+source = "git+https://github.com/orbitmechanic/destructibles?tag=manhattan-webclock1#a3708c9abca1d07498b38b9e4ad3840967a5b1d6"
 dependencies = [
  "avian3d",
  "bevy",
@@ -2869,12 +2869,13 @@ dependencies = [
  "bevy_hanabi",
  "cpal",
  "destructibles-core",
+ "web-time",
 ]
 
 [[package]]
 name = "destructibles-core"
 version = "0.1.0"
-source = "git+https://github.com/orbitmechanic/destructibles?tag=manhattan-journal1#5d10ad404f6446795b3965aa616090cd9f2a2a0c"
+source = "git+https://github.com/orbitmechanic/destructibles?tag=manhattan-webclock1#a3708c9abca1d07498b38b9e4ad3840967a5b1d6"
 dependencies = [
  "serde",
 ]
